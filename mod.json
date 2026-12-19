@@ -1,12 +1,12 @@
 {
-  "name": "dual-mod-template",
-  "displayName": "Dual Mod Template",
-  "author": "YourName",
-  "description": "Optional timing diagnostics for Mindustry and MindustryX.",
-  "version": "1.0.0",
+  "name": "advanced-mapEdit",
+  "displayName": "advanced-mapEdit",
+  "author": "Lonely-CU",
+  "description": "A separate pixel art workspace with brushes, shapes, selections and stamps in the Mindustry and MindustryX map editor.",
+  "version": "1.0",
   "minGameVersion": "160.8",
   "java": true,
   "hidden": true,
-  "main": "example.dual.TemplateMod",
-  "mainX": "example.dual.XTemplateMod"
+  "main": "io.github.lonelycu.advancedmapedit.AdvancedMapEditMod",
+  "mainX": "io.github.lonelycu.advancedmapedit.compat.AdvancedMapEditXMod"
 }

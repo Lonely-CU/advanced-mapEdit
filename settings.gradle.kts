@@ -1,1 +1,1 @@
-rootProject.name = "MindustryJavaModTemplate"
+rootProject.name = "advanced-mapEdit"

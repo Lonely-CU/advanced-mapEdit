@@ -9,14 +9,15 @@ plugins {
 }
 
 val mod = JsonSlurper().parse(file("mod.json"), "UTF-8") as Map<*, *>
-val modId = (mod["name"] as String).lowercase().replace(' ', '-')
+val modName = mod["name"] as String
+val modId = modName.lowercase().replace(' ', '-')
 val gameVersion = mod["minGameVersion"] as String
 val vanillaEntry = mod["main"] as String
 val xEntry = mod["mainX"] as String? ?: vanillaEntry
 val mindustryXVersion: String by project
 
 version = mod["version"] as String
-base.archivesName.set(modId)
+base.archivesName.set(modName)
 java.toolchain.languageVersion.set(JavaLanguageVersion.of(17))
 
 repositories {
@@ -71,7 +72,7 @@ tasks.processResources {
     inputs.property("modId", modId)
     filteringCharset = "UTF-8"
     from("mod.json", "icon.png")
-    from("assets")
+    from("assets") { exclude("**/.gitkeep") }
     filesMatching("bundles/bundle*.properties") {
         filter { line: String -> line.replace("@modId@", modId) }
     }
