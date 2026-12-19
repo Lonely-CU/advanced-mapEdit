@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
+    <configuration>
+        <verify-metadata>true</verify-metadata>
+        <verify-signatures>false</verify-signatures>
+    </configuration>
+    <components>
+        <component group="Anuken.Mindustry" name="dependencies" version="160.8">
+            <artifact name="dependencies-160.8.jar">
+                <sha256 value="ae813ab6a4ab50f090dce8ec1a8bbc4c1dcea7e2de0451281267bcdc2cd92ddd"/>
+            </artifact>
+        </component>
+        <component group="Anuken.Mindustry" name="server-release" version="160.8">
+            <artifact name="server-release-160.8.jar">
+                <sha256 value="faeaf247a8b622de940181a96cb21cb20692d3c3da4e8ac3f79cb4af5059aa6c"/>
+            </artifact>
+        </component>
+        <component group="TinyLake.MindustryX" name="server" version="2026.12.X39">
+            <artifact name="server-2026.12.X39.jar">
+                <sha256 value="60cd99ca2c8f9daf3678d085b774406316cfbbd44a7e643e78222c9edb2bd2ba"/>
+            </artifact>
+        </component>
+    </components>
+</verification-metadata>

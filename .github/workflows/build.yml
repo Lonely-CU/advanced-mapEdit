@@ -1,0 +1,37 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build and load on both servers
+        run: ./gradlew --no-daemon clean build smokeTest
+      - name: Prepare Android SDK
+        run: |
+          platform="$(sed -n 's/^androidPlatform=//p' gradle.properties)"
+          tools="$(sed -n 's/^androidBuildTools=//p' gradle.properties)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-$platform" "build-tools;$tools"
+      - name: Package desktop and Android
+        run: ./gradlew --no-daemon deploy
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mod-jars
+          path: build/libs/*.jar
+          if-no-files-found: error

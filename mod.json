@@ -1,0 +1,12 @@
+{
+  "name": "dual-mod-template",
+  "displayName": "Dual Mod Template",
+  "author": "YourName",
+  "description": "Optional timing diagnostics for Mindustry and MindustryX.",
+  "version": "1.0.0",
+  "minGameVersion": "160.8",
+  "java": true,
+  "hidden": true,
+  "main": "example.dual.TemplateMod",
+  "mainX": "example.dual.XTemplateMod"
+}

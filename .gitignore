@@ -1,0 +1,17 @@
+/.gradle/
+/build/
+/out/
+/bin/
+/local.properties
+/config/
+/libs/
+/.idea/
+/.vscode/
+/.settings/
+/.classpath
+/.project
+*.iml
+*.log
+*.hprof
+.DS_Store
+Thumbs.db
