@@ -2,10 +2,10 @@ package io.github.lonelycu.advancedmapedit.editor.input;
 
 import arc.Core;
 import arc.input.KeyCode;
-import arc.math.Mathf;
 import arc.scene.Element;
 import arc.scene.event.InputEvent;
 import arc.scene.event.InputListener;
+import arc.scene.event.SceneEvent;
 import io.github.lonelycu.advancedmapedit.editor.PixelSession;
 import io.github.lonelycu.advancedmapedit.editor.operations.PixelEdits;
 import io.github.lonelycu.advancedmapedit.editor.render.PixelCanvas;
@@ -33,6 +33,18 @@ public final class CanvasInput extends InputListener {
         session.cancelStroke();
     }
 
+    public boolean captureCancel(SceneEvent event) {
+        if (!(event instanceof InputEvent input) || input.type != InputEvent.InputEventType.touchDown
+            || input.pointer != 0 || !session.drawing()) return false;
+        if ((pressed == KeyCode.mouseLeft && input.keyCode == KeyCode.mouseRight)
+            || (pressed == KeyCode.mouseRight && input.keyCode == KeyCode.mouseLeft)) {
+            // Keep the original button's focus until release, without giving the second button a stroke.
+            session.cancelStroke();
+            input.cancel();
+        }
+        return false;
+    }
+
     @Override
     public void enter(InputEvent event, float localX, float localY, int pointer, Element from) {
         canvas.requestScroll();
@@ -50,7 +62,7 @@ public final class CanvasInput extends InputListener {
         int previousColumn = canvas.column, previousRow = canvas.row;
         canvas.locate(localX, localY);
         if (previousColumn == canvas.column && previousRow == canvas.row
-            && (!session.preview.bits.isEmpty() || !session.eraserCursor().isEmpty())) return true;
+            && (!session.visiblePreview().isEmpty() || !session.eraserCursor().isEmpty())) return true;
         session.trace(canvas.column, canvas.row, false);
         return true;
     }
@@ -119,7 +131,7 @@ public final class CanvasInput extends InputListener {
             else if (!session.cancel()) menu.run();
             return true;
         }
-        if (pressed != null) return updateGuide(key);
+        if (pressed != null) return updateConstraint(key);
         if (Core.input.ctrl()) {
             switch (key) {
                 case z -> history(Core.input.shift());
@@ -147,8 +159,8 @@ public final class CanvasInput extends InputListener {
                 case o -> session.choose(PixelTool.ellipse);
                 case f -> session.paintSelection(false);
                 case del, forwardDel, backspace -> session.paintSelection(true);
-                case leftBracket -> session.radius = Mathf.clamp(session.radius - 1, 0, 16);
-                case rightBracket -> session.radius = Mathf.clamp(session.radius + 1, 0, 16);
+                case leftBracket -> session.adjustRadius(-1);
+                case rightBracket -> session.adjustRadius(1);
                 case r -> {
                     if (session.tool() == PixelTool.paste) session.transform(Transform.rotate);
                     else session.rotate();
@@ -166,11 +178,13 @@ public final class CanvasInput extends InputListener {
 
     @Override
     public boolean keyUp(InputEvent event, KeyCode key) {
-        return updateGuide(key);
+        return updateConstraint(key);
     }
 
-    private boolean updateGuide(KeyCode key) {
-        if ((key != KeyCode.shiftLeft && key != KeyCode.shiftRight) || !session.guidingLine() || !PixelEdits.ready()) return false;
+    private boolean updateConstraint(KeyCode key) {
+        if ((key != KeyCode.shiftLeft && key != KeyCode.shiftRight) || !session.drawing() || !PixelEdits.ready()) return false;
+        PixelTool tool = session.activeTool();
+        if (tool != PixelTool.line && tool != PixelTool.rectangle && tool != PixelTool.ellipse) return false;
         session.trace(canvas.column, canvas.row, Core.input.shift());
         return true;
     }

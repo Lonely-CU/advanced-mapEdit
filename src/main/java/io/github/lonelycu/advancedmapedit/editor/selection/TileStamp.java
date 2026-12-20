@@ -21,10 +21,6 @@ public final class TileStamp {
         void accept(Tile tile, PaintLayer layer, Block block, int data);
     }
 
-    private static final PaintLayer[] components = {
-        PaintLayer.floor, PaintLayer.wall, PaintLayer.building, PaintLayer.overlay, PaintLayer.underlay
-    };
-
     public final int width, height;
     public final PaintLayer layer;
     private final Part[] parts;
@@ -33,7 +29,11 @@ public final class TileStamp {
         this.layer = layer;
         this.width = width;
         this.height = height;
-        PaintLayer[] targets = layer == PaintLayer.all ? components : new PaintLayer[]{layer};
+        PaintLayer[] targets = switch (layer) {
+            case all -> new PaintLayer[]{PaintLayer.floor, PaintLayer.wall, PaintLayer.building, PaintLayer.overlay};
+            case blocks -> new PaintLayer[]{PaintLayer.wall, PaintLayer.building};
+            default -> new PaintLayer[]{layer};
+        };
         parts = new Part[targets.length];
         for (int index = 0; index < targets.length; index++) parts[index] = new Part(targets[index], width * height);
     }
@@ -58,7 +58,7 @@ public final class TileStamp {
             for (Part part : stamp.parts) {
                 if (!part.layer.editable(tile)) continue;
                 Block block = part.layer.read(tile);
-                if (block == Blocks.air && (layer == PaintLayer.all || layer == PaintLayer.building)) continue;
+                if (block == Blocks.air && (stamp.parts.length > 1 || layer == PaintLayer.building)) continue;
                 if (part.layer == PaintLayer.building) {
                     if (!tile.isCenter() || !BuildingBrush.inside(tiles, tile, block, selection)) continue;
                     if (BuildingBrush.hasConfiguration(tile)) {
@@ -72,7 +72,7 @@ public final class TileStamp {
                     part.data[local] = config.intValue();
                 }
                 part.blocks[local] = block;
-                copied = true;
+                if (block != Blocks.air) copied = true;
             }
         }
         return new Copy(copied ? stamp : null, protectedBuilding);
@@ -128,11 +128,11 @@ public final class TileStamp {
                         }
                     } else if (part.layer == PaintLayer.team) {
                         if (!tile.isCenter() || !part.layer.editable(tile) || !coversTeam(part, column, row, tile.block())) continue;
-                    } else if (layer == PaintLayer.all && (part.layer == PaintLayer.overlay || part.layer == PaintLayer.underlay)) {
-                        if (tile.overlay() != Blocks.air && !PaintLayer.overlay.accepts(tile.overlay())
-                            && !PaintLayer.underlay.accepts(tile.overlay())) continue;
+                    } else if (layer == PaintLayer.all && part.layer == PaintLayer.overlay) {
+                        if (!PaintLayer.overlay.editable(tile)) continue;
                         Floor base = parts[0].visible.get(index) ? parts[0].blocks[index].asFloor() : tile.floor();
-                        if (!part.layer.canCover(base, tile.block(), block)) continue;
+                        Block wall = parts[1].visible.get(index) ? parts[1].blocks[index] : tile.block();
+                        if (!PaintLayer.canCover(base, wall, block)) continue;
                     } else if (!part.layer.canPlace(tile, block)) continue;
                     part.visible.set(index);
                     visitor.accept(tile, part.layer, block, part.data[index]);

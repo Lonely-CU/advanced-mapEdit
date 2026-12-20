@@ -3,6 +3,7 @@ package io.github.lonelycu.advancedmapedit.ui;
 import arc.Core;
 import arc.graphics.Color;
 import arc.scene.ui.ScrollPane;
+import arc.scene.ui.TextButton.TextButtonStyle;
 import arc.scene.ui.TextField;
 import arc.scene.ui.layout.Table;
 import io.github.lonelycu.advancedmapedit.editor.PixelSession;
@@ -25,6 +26,8 @@ final class MaterialPalette extends Table {
     };
     private final Table grid = new Table().top();
     private final Table configuration = new Table();
+    private final Table sublayers = new Table();
+    private final TextButtonStyle sublayerStyle = new TextButtonStyle(Styles.fullTogglet);
     private final Table filters = new Table();
     private final BuildingCategories categories;
     private final ScrollPane scroll = new ScrollPane(grid, Styles.smallPane);
@@ -32,6 +35,9 @@ final class MaterialPalette extends Table {
     private final PixelSession session;
     private final String prefix;
     private PaintLayer target;
+    private PaintLayer groundTarget = PaintLayer.floor;
+    private PaintLayer blockTarget = PaintLayer.blocks;
+    private PaintLayer placementTarget = PaintLayer.building;
     private Block current;
 
     MaterialPalette(PixelSession session, String prefix) {
@@ -39,23 +45,23 @@ final class MaterialPalette extends Table {
         this.session = session;
         this.prefix = prefix;
         categories = new BuildingCategories(prefix, 5);
+        sublayerStyle.checkedFontColor = Pal.accent;
         top().margin(6f);
-        table(title -> {
-            title.add(Core.bundle.get(prefix + "targets"), Pal.accent).growX().padLeft(6f);
-            tab(title, PaintLayer.all);
-        }).growX().row();
         table(tabs -> {
-            tab(tabs, PaintLayer.floor);
-            tab(tabs, PaintLayer.overlay);
-            tab(tabs, PaintLayer.underlay);
-            tabs.row();
-            tab(tabs, PaintLayer.wall);
-            tab(tabs, PaintLayer.building);
-            tab(tabs, PaintLayer.team);
+            tabs.defaults().growX().uniformX().height(38f);
+            tabs.button(text("all"), Styles.clearTogglet, () -> session.choose(PaintLayer.all))
+                .name(prefix + "all").margin(2f).checked(button -> target == PaintLayer.all).tooltip(text("target.all"));
+            tabs.button(text("ground"), Styles.clearTogglet, () -> session.choose(groundTarget))
+                .name(prefix + "ground").margin(2f).checked(button -> target == groundTarget);
+            tabs.button(text("objects"), Styles.clearTogglet, () -> session.choose(blockTarget))
+                .name(prefix + "objects").margin(2f).checked(button -> target == blockTarget || target == PaintLayer.team);
         }).growX().row();
+        add(sublayers).growX().padTop(4f).row();
         table(row -> {
-            row.image(() -> session.material().uiIcon).size(32f).padRight(8f).visible(() -> session.layer() != PaintLayer.team);
-            row.label(session::materialName).color(Pal.accent).minWidth(0).growX().ellipsis(true);
+            var icon = row.image(() -> target == PaintLayer.team ? Core.atlas.white() : session.material().uiIcon)
+                .size(30f).padLeft(4f).padRight(8f).get();
+            row.update(() -> icon.setColor(target == PaintLayer.team ? Vars.editor.drawTeam.color : Color.white));
+            row.label(this::materialName).color(Pal.accent).minWidth(0).growX().ellipsis(true);
         }).growX().height(44f).row();
         add(configuration).growX().row();
         add(filters).growX().row();
@@ -70,18 +76,55 @@ final class MaterialPalette extends Table {
         refresh();
     }
 
-    private void tab(Table tabs, PaintLayer option) {
-        tabs.button(Core.bundle.get(prefix + option.name()), Styles.clearTogglet, () -> session.choose(option))
-            .name(prefix + option.name()).checked(button -> session.target() == option).growX().height(37f).margin(3f)
-            .tooltip(Core.bundle.get(prefix + "target." + option.name()));
+    private String text(String key) {
+        return Core.bundle.get(prefix + key);
+    }
+
+    private String materialName() {
+        if (target == PaintLayer.team) return text("reassign") + " · " + session.materialName();
+        if (session.layer() == PaintLayer.overlay && PaintLayer.isUnderlay(session.material())) {
+            return text("underlay") + " · " + session.materialName();
+        }
+        return session.materialName();
+    }
+
+    private void tab(PaintLayer option) {
+        sublayers.button(text(option.name()), sublayerStyle, () -> session.choose(option))
+            .name(prefix + option.name()).uniformX().growX().height(34f).margin(3f).tooltip(text("target." + option.name()))
+            .checked(button -> target == option || (option == PaintLayer.building && target == PaintLayer.team));
+    }
+
+    private void rebuildSublayers() {
+        sublayers.clear();
+        if (target == PaintLayer.all) return;
+        if (target == PaintLayer.floor || target == PaintLayer.overlay) {
+            groundTarget = target;
+            tab(PaintLayer.floor);
+            tab(PaintLayer.overlay);
+        } else {
+            blockTarget = target == PaintLayer.team ? PaintLayer.building : target;
+            tab(PaintLayer.blocks);
+            tab(PaintLayer.building);
+            tab(PaintLayer.wall);
+        }
+    }
+
+    private void toggleTeams() {
+        if (target == PaintLayer.team) {
+            session.choose(placementTarget);
+        } else {
+            placementTarget = target;
+            session.choose(PaintLayer.team);
+        }
     }
 
     private void refresh() {
         if (session.target() != target) {
             target = session.target();
+            rebuildSublayers();
             categories.clearFilter();
             filters.clearChildren();
-            if (target == PaintLayer.all || target == PaintLayer.building) filters.add(categories).growX();
+            if (target == PaintLayer.all || target == PaintLayer.blocks || target == PaintLayer.building) filters.add(categories).growX();
             search.setText("");
             filter("");
             current = null;
@@ -90,11 +133,16 @@ final class MaterialPalette extends Table {
         if (current == block) return;
         current = block;
         configuration.clear();
-        if (session.layer() == PaintLayer.building) {
+        if (target == PaintLayer.team) {
+            configuration.button(text("place"), Icon.leftSmall, Styles.flatt, 18f, this::toggleTeams)
+                .name(prefix + "team").growX().height(34f).row();
+        } else if (session.layer() == PaintLayer.building) {
             configuration.table(row -> {
-                for (Team team : Team.baseTeams) teamButton(row, team, 34f);
+                row.button(text("team"), Styles.squareTogglet, this::toggleTeams)
+                    .name(prefix + "team").tooltip(text("target.team")).margin(2f).growX().height(34f);
+                for (Team team : Team.baseTeams) teamButton(row, team, 27f);
                 row.button(Icon.rightSmall, Styles.clearNonei, 22f, session::rotate)
-                    .name(prefix + "direction").tooltip(Core.bundle.get(prefix + "direction")).size(38f)
+                    .name(prefix + "direction").tooltip(text("direction")).size(32f)
                     .disabled(button -> !block.rotate).update(button -> {
                         button.getImage().setOrigin(arc.util.Align.center);
                         button.getImage().setRotation(block.rotate ? Vars.editor.rotation * 90f : 0f);

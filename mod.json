@@ -3,7 +3,7 @@
   "displayName": "advanced-mapEdit",
   "author": "Lonely-CU",
   "description": "A separate pixel art workspace with brushes, shapes, selections and stamps in the Mindustry and MindustryX map editor.",
-  "version": "1.0",
+  "version": "1.1",
   "minGameVersion": "160.8",
   "java": true,
   "hidden": true,

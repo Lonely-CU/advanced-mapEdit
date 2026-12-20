@@ -22,29 +22,26 @@ public final class BuildingBrush {
         area.clear();
     }
 
-    public void reserve(Tiles tiles, Tile center, BitSet limit, Block material) {
-        if (center == null || !fits(tiles, center, material, limit, area)) return;
+    public boolean canReserve(Tiles tiles, Tile center, BitSet limit, Block material) {
+        return center != null && !area.get(center.array()) && fits(tiles, center, material, limit, area);
+    }
+
+    public void reserve(Tiles tiles, Tile center, Block material) {
         centers.set(center.array());
         mark(area, tiles.width, center, material);
     }
 
     public void plan(Tiles tiles, BitSet candidates, BitSet limit, Block material) {
         clear();
-        extend(tiles, candidates, limit, material);
-    }
-
-    public void extend(Tiles tiles, BitSet candidates, BitSet limit, Block material) {
         for (int index = candidates.nextSetBit(0); index >= 0; index = candidates.nextSetBit(index + 1)) {
-            if (area.get(index)) continue;
             Tile tile = tiles.geti(index);
             if (material == Blocks.air) {
-                if (tile.build == null || !PaintLayer.building.accepts(tile.block())) continue;
+                if (area.get(index) || tile.build == null || !PaintLayer.building.accepts(tile.block())) continue;
                 Tile center = tile.build.tile;
                 if (!inside(tiles, center, center.block(), limit)) continue;
-                centers.set(center.array());
-                mark(area, tiles.width, center, center.block());
-            } else {
-                reserve(tiles, tile, limit, material);
+                reserve(tiles, center, center.block());
+            } else if (canReserve(tiles, tile, limit, material)) {
+                reserve(tiles, tile, material);
             }
         }
     }
@@ -87,13 +84,16 @@ public final class BuildingBrush {
         for (int row = 0; row < block.size; row++, start += width) mask.set(start, start + block.size, value);
     }
 
-    public void hideProtected(Tiles tiles, Block block, int rotation) {
+    public boolean hideProtected(Tiles tiles, Block block, int rotation) {
+        boolean skipped = false;
         for (int index = centers.nextSetBit(0); index >= 0; index = centers.nextSetBit(index + 1)) {
             Tile tile = tiles.geti(index);
             if (!wouldLoseConfiguration(tile, block, rotation)) continue;
+            skipped = true;
             centers.clear(index);
             mark(area, tiles.width, tile, tile.block(), false);
         }
+        return skipped;
     }
 
     public static boolean wouldLoseConfiguration(Tile tile, Block block, int rotation) {

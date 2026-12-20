@@ -92,8 +92,8 @@ public final class PixelEdits {
 
     private void erase(Tile tile, PaintLayer layer, BitSet limit) {
         if (!layer.canErase()) return;
-        if (layer == PaintLayer.all) {
-            if (PaintLayer.removableCover(tile)) tile.clearOverlay();
+        if (layer == PaintLayer.all || layer == PaintLayer.blocks) {
+            if (layer == PaintLayer.all && PaintLayer.removableCover(tile)) tile.clearOverlay();
             layer = tile.build == null ? PaintLayer.wall : PaintLayer.building;
         }
         if (layer == PaintLayer.building) {
@@ -135,12 +135,12 @@ public final class PixelEdits {
 
     private void draw(Tile tile, PaintLayer layer, Block block) {
         if (layer.read(tile) == block && !block.saveConfig) return;
-        if ((layer == PaintLayer.overlay || layer == PaintLayer.underlay) && block == Blocks.air) {
+        if (layer == PaintLayer.overlay && block == Blocks.air) {
             tile.clearOverlay();
-        } else {
-            editor.drawBlock = block;
-            if (layer == PaintLayer.underlay) editor.drawBlocks(tile.x, tile.y, false, true, target -> true);
-            else editor.drawBlocks(tile.x, tile.y);
+            return;
         }
+        editor.drawBlock = block;
+        boolean forceOverlay = layer == PaintLayer.overlay && PaintLayer.isUnderlay(block);
+        editor.drawBlocks(tile.x, tile.y, false, forceOverlay, target -> true);
     }
 }

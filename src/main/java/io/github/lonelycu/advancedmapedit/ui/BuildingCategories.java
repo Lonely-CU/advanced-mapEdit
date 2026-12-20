@@ -12,6 +12,7 @@ import arc.scene.style.TextureRegionDrawable;
 import io.github.lonelycu.advancedmapedit.editor.tools.PaintLayer;
 import mindustry.Vars;
 import mindustry.editor.MapEditorDialog;
+import mindustry.graphics.Pal;
 import mindustry.type.Category;
 import mindustry.ui.Styles;
 import mindustry.world.Block;
@@ -51,11 +52,20 @@ final class BuildingCategories extends Table {
         String query = input.trim().toLowerCase(Locale.ROOT);
         int count = 0;
         for (int pass = 0; pass < 2; pass++) {
+            boolean showHeading = target == PaintLayer.overlay;
             for (Block block : Vars.content.blocks()) {
-                if ((block instanceof CoreBlock) != (pass == 0)) continue;
                 if (!target.accepts(block) || !Core.atlas.isFound(block.uiIcon)) continue;
+                boolean first = target == PaintLayer.overlay ? block.isOverlay() : block instanceof CoreBlock;
+                if (first != (pass == 0)) continue;
                 if (selected != null && (!block.hasBuilding() || block.category != selected)) continue;
                 if (!block.localizedName.toLowerCase(Locale.ROOT).contains(query) && !block.name.contains(query)) continue;
+                if (showHeading) {
+                    if (count % columns != 0) grid.row();
+                    String section = first ? "covers" : "underlay";
+                    grid.add(Core.bundle.get(prefix + section), Pal.accent).colspan(columns).left().pad(5f).row();
+                    count = 0;
+                    showHeading = false;
+                }
                 String tooltip = block.localizedName;
                 if (block.hasBuilding()) tooltip += "  " + block.size + "×" + block.size;
                 grid.button(new TextureRegionDrawable(block.uiIcon), Styles.clearNoneTogglei, 34f, () -> choose.get(block))

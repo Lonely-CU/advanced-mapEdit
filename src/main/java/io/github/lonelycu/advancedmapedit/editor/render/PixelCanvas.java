@@ -28,7 +28,7 @@ public final class PixelCanvas extends Element {
     private final Rect clip = new Rect();
     private final Color ink = new Color();
     private final PixelSession session;
-    private final CanvasInput input;
+    public final CanvasInput input;
     private float zoom = 1f, centerX, centerY;
     private float originX, originY, scale;
     private int left, right, bottom, top;
@@ -137,37 +137,12 @@ public final class PixelCanvas extends Element {
         if (tool == PixelTool.eraser) {
             drawMask(session.visiblePreview(), Pal.remove, 0.16f, false);
             drawMask(session.eraserCursor(), Pal.remove, 0f, false);
-        } else if (session.guidingLine()) {
-            session.eachLine(this::drawGuide);
         } else {
             Color color = session.layer() == PaintLayer.team ? Vars.editor.drawTeam.color : Pal.accent;
             if (tool == PixelTool.select || tool == PixelTool.wand) color = Color.sky;
             drawMask(session.visiblePreview(), color, 0.8f, tool == PixelTool.paste);
             if (session.previewingBuildings()) drawBuildings();
         }
-    }
-
-    private void drawGuide(int fromX, int fromY, int toX, int toY) {
-        Block block = session.material();
-        boolean single = fromX == toX && fromY == toY;
-        if (!single) {
-            float offset = block.size % 2 == 0 ? 1f : 0.5f;
-            Lines.stroke(Scl.scl(1.5f));
-            Draw.color(Pal.accent, 0.8f);
-            Lines.line(originX + (fromX + offset) * scale, originY + (fromY + offset) * scale,
-                originX + (toX + offset) * scale, originY + (toY + offset) * scale);
-        }
-        drawEndpoint(block, fromX, fromY);
-        if (!single) drawEndpoint(block, toX, toY);
-    }
-
-    private void drawEndpoint(Block block, int column, int row) {
-        if (!Vars.editor.tiles().in(column, row)) return;
-        boolean valid = session.buildingCenters().get(row * session.preview.width + column);
-        float size = block.size * scale;
-        if (valid && size >= Scl.scl(6f)) drawBuilding(block, column, row, Vars.editor.rotation);
-        Lines.stroke(Math.min(size / 2f, Scl.scl(2f)), valid ? Pal.accent : Pal.remove);
-        Lines.rect(originX + (column + block.sizeOffset) * scale, originY + (row + block.sizeOffset) * scale, size, size);
     }
 
     private void drawBuildings() {
