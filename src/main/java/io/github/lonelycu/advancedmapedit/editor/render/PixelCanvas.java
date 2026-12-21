@@ -16,6 +16,9 @@ import io.github.lonelycu.advancedmapedit.editor.input.CanvasInput;
 import io.github.lonelycu.advancedmapedit.editor.operations.PixelEdits;
 import io.github.lonelycu.advancedmapedit.editor.tools.PaintLayer;
 import io.github.lonelycu.advancedmapedit.editor.tools.PixelTool;
+import io.github.lonelycu.advancedmapedit.settings.GridSettings;
+import io.github.lonelycu.advancedmapedit.settings.GridSettings.Preset;
+import io.github.lonelycu.advancedmapedit.settings.GridSettings.Stroke;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.game.Team;
@@ -34,9 +37,12 @@ public final class PixelCanvas extends Element {
     private int left, right, bottom, top;
     public int column = -1, row = -1;
     public boolean grid = true;
+    public MapRuler ruler;
+    public GridSettings gridSettings;
 
-    public PixelCanvas(PixelSession session, Runnable menu) {
+    public PixelCanvas(PixelSession session, Runnable menu, GridSettings gridSettings) {
         this.session = session;
+        this.gridSettings = gridSettings;
         input = new CanvasInput(this, session, menu);
         addListener(input);
         touchable = Touchable.enabled;
@@ -67,7 +73,7 @@ public final class PixelCanvas extends Element {
 
     public void zoomAt(float factor, float localX, float localY) {
         float previous = tileSize();
-        if (previous <= 0f || session.drawing()) return;
+        if (previous <= 0f) return;
         zoom = Mathf.clamp(zoom * factor, 0.5f, Math.max(1f, Scl.scl(96f) * zoom / previous));
         float diff = 1f / previous - 1f / tileSize();
         move((localX - width / 2f) * diff, (localY - height / 2f) * diff);
@@ -80,7 +86,7 @@ public final class PixelCanvas extends Element {
     private void move(float horizontal, float vertical) {
         centerX = Mathf.clamp(centerX + horizontal, 0, session.preview.width);
         centerY = Mathf.clamp(centerY + vertical, 0, session.preview.height);
-        leave();
+        if (!session.drawing()) leave();
     }
 
     public int zoomPercent() {
@@ -115,12 +121,19 @@ public final class PixelCanvas extends Element {
             Draw.reset();
             Vars.editor.renderer.draw(originX + marginX, originY + marginY, mapWidth, mapHeight);
             Draw.reset();
-            if (grid && scale >= Scl.scl(7f)) drawGrid();
+            if (ruler != null) ruler.begin(this, originX, originY, mapWidth, mapHeight, scale);
+            if (grid) drawGrid(mapWidth, mapHeight);
             if (session.mirrorX || session.mirrorY) {
                 Lines.stroke(Scl.scl(1.5f), Pal.accent);
                 float midX = originX + mapWidth / 2f, midY = originY + mapHeight / 2f;
-                if (session.mirrorX) Lines.line(midX, originY, midX, originY + mapHeight);
-                if (session.mirrorY) Lines.line(originX, midY, originX + mapWidth, midY);
+                if (session.mirrorX) {
+                    Lines.line(midX, originY, midX, originY + mapHeight);
+                    if (ruler != null) ruler.horizontal.mark(midX, MapRuler.Mark.mirrorX);
+                }
+                if (session.mirrorY) {
+                    Lines.line(originX, midY, originX + mapWidth, midY);
+                    if (ruler != null) ruler.vertical.mark(midY, MapRuler.Mark.mirrorY);
+                }
             }
             Lines.stroke(Scl.scl(1.5f), Pal.gray);
             Lines.rect(originX, originY, mapWidth, mapHeight);
@@ -130,6 +143,15 @@ public final class PixelCanvas extends Element {
             Draw.reset();
             ScissorStack.pop();
         }
+        if (ruler != null) ruler.draw();
+    }
+
+    public boolean onRuler(float localX, float localY) {
+        if (ruler == null) return false;
+        // Drag and scroll events can retain canvas focus after the pointer enters a ruler gutter.
+        float inset = Scl.scl(MapRuler.thickness);
+        return (localX < 0 || localY >= height) && localX >= -inset && localY <= height + inset
+            && localX <= width && localY >= 0;
     }
 
     private void drawPreview() {
@@ -166,17 +188,77 @@ public final class PixelCanvas extends Element {
             block.size * scale, block.size * scale, block.rotate && block.rotateDrawEditor ? rotation * 90f : 0f);
     }
 
-    private void drawGrid() {
-        Lines.stroke(1f);
-        Draw.color(Color.black, 0.32f);
-        for (int tileX = left; tileX <= right; tileX++) {
-            float screenX = originX + tileX * scale;
-            Lines.line(screenX, originY + bottom * scale, screenX, originY + top * scale);
+    private void drawGrid(float mapWidth, float mapHeight) {
+        GridSettings settings = gridSettings;
+        if (settings.showCells()) drawCells(settings.stepX(), settings.stepY(), settings.cellStyle);
+        if (!settings.showGuides()) return;
+        boolean all = settings.preset == Preset.guides;
+        Stroke style = settings.guideStyle;
+        if (all || settings.quarters) {
+            drawCross(mapWidth, mapHeight, 0.25f, style);
+            drawCross(mapWidth, mapHeight, 0.75f, style);
         }
-        for (int tileY = bottom; tileY <= top; tileY++) {
-            float screenY = originY + tileY * scale;
-            Lines.line(originX + left * scale, screenY, originX + right * scale, screenY);
+        if (all || settings.center) drawCross(mapWidth, mapHeight, 0.5f, style);
+        if (all || settings.diagonals) {
+            gridLine(originX, originY, originX + mapWidth, originY + mapHeight, style);
+            gridLine(originX, originY + mapHeight, originX + mapWidth, originY, style);
+            if (ruler != null) ruler.diagonals();
         }
+    }
+
+    private float minGridGap() {
+        Stroke style = gridSettings.cellStyle;
+        return Math.max(Scl.scl(7f), style.width + 2f * style.outline + 2f);
+    }
+
+    public boolean gridTooDense() {
+        return grid && gridSettings.showCells()
+            && Math.min(gridSettings.stepX(), gridSettings.stepY()) * tileSize() < minGridGap();
+    }
+
+    private void drawCells(int stepX, int stepY, Stroke style) {
+        float minGap = minGridGap();
+        if (stepX * scale >= minGap) {
+            for (int col = (left + stepX - 1) / stepX * stepX; col <= right; col += stepX) {
+                float x = originX + col * scale;
+                gridLine(x, originY + bottom * scale, x, originY + top * scale, style);
+                if (ruler != null) ruler.horizontal.mark(x, MapRuler.Mark.cell);
+            }
+        }
+        if (stepY * scale >= minGap) {
+            for (int row = (bottom + stepY - 1) / stepY * stepY; row <= top; row += stepY) {
+                float y = originY + row * scale;
+                gridLine(originX + left * scale, y, originX + right * scale, y, style);
+                if (ruler != null) ruler.vertical.mark(y, MapRuler.Mark.cell);
+            }
+        }
+    }
+
+    private void drawCross(float width, float height, float fraction, Stroke style) {
+        float x = originX + width * fraction, y = originY + height * fraction;
+        gridLine(x, originY, x, originY + height, style);
+        gridLine(originX, y, originX + width, y, style);
+        if (ruler != null) {
+            MapRuler.Mark mark = fraction == 0.5f ? MapRuler.Mark.center : MapRuler.Mark.quarter;
+            ruler.horizontal.mark(x, mark);
+            ruler.vertical.mark(y, mark);
+        }
+    }
+
+    private void gridLine(float x1, float y1, float x2, float y2, Stroke style) {
+        if (style.outline > 0f) {
+            if (x1 == x2 && y1 == y2) return;
+            // Offset the two edges so even a translucent line keeps its own color.
+            float offset = (style.width + style.outline) / (2f * Mathf.dst(x1, y1, x2, y2));
+            float dx = (y1 - y2) * offset, dy = (x2 - x1) * offset;
+            Draw.color(style.outlineColor);
+            Lines.stroke(style.outline);
+            Lines.line(x1 + dx, y1 + dy, x2 + dx, y2 + dy);
+            Lines.line(x1 - dx, y1 - dy, x2 - dx, y2 - dy);
+        }
+        Draw.color(ink.set(style.color), style.opacity / 100f);
+        Lines.stroke(style.width);
+        Lines.line(x1, y1, x2, y2);
     }
 
     private void drawMask(BitSet mask, Color color, float opacity, boolean paste) {

@@ -61,7 +61,7 @@ final class BuildingCategories extends Table {
                 if (!block.localizedName.toLowerCase(Locale.ROOT).contains(query) && !block.name.contains(query)) continue;
                 if (showHeading) {
                     if (count % columns != 0) grid.row();
-                    String section = first ? "covers" : "underlay";
+                    String section = first ? "covers" : "overlayFloor";
                     grid.add(Core.bundle.get(prefix + section), Pal.accent).colspan(columns).left().pad(5f).row();
                     count = 0;
                     showHeading = false;

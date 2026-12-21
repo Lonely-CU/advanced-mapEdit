@@ -82,8 +82,8 @@ final class MaterialPalette extends Table {
 
     private String materialName() {
         if (target == PaintLayer.team) return text("reassign") + " · " + session.materialName();
-        if (session.layer() == PaintLayer.overlay && PaintLayer.isUnderlay(session.material())) {
-            return text("underlay") + " · " + session.materialName();
+        if (session.layer() == PaintLayer.overlay && PaintLayer.isOverlayFloor(session.material())) {
+            return text("overlayFloor") + " · " + session.materialName();
         }
         return session.materialName();
     }

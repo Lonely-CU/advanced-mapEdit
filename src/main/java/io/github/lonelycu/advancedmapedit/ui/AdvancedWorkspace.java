@@ -5,7 +5,10 @@ import arc.func.Boolc;
 import arc.graphics.Color;
 import arc.graphics.g2d.Fill;
 import arc.graphics.g2d.Lines;
+import arc.input.KeyCode;
 import arc.scene.Element;
+import arc.scene.event.InputEvent;
+import arc.scene.event.Touchable;
 import arc.scene.style.BaseDrawable;
 import arc.scene.style.Drawable;
 import arc.scene.ui.Image;
@@ -19,10 +22,12 @@ import arc.util.Log;
 import arc.util.Time;
 import io.github.lonelycu.advancedmapedit.editor.PixelSession;
 import io.github.lonelycu.advancedmapedit.editor.input.CanvasInput;
+import io.github.lonelycu.advancedmapedit.editor.render.MapRuler;
 import io.github.lonelycu.advancedmapedit.editor.render.PixelCanvas;
 import io.github.lonelycu.advancedmapedit.editor.selection.TileStamp.Transform;
 import io.github.lonelycu.advancedmapedit.editor.tools.PaintLayer;
 import io.github.lonelycu.advancedmapedit.editor.tools.PixelTool;
+import io.github.lonelycu.advancedmapedit.settings.GridSettings;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.editor.MapEditorDialog;
@@ -35,7 +40,9 @@ public final class AdvancedWorkspace {
     private final MapEditorDialog dialog = Vars.ui.editor;
     private long protectedUntil;
     private final PixelSession session = new PixelSession(() -> protectedUntil = Time.millis() + 2500);
-    private final PixelCanvas canvas = new PixelCanvas(session, this::openMenu);
+    private final PixelCanvas canvas;
+    private final MapRuler ruler;
+    private final Cell<PixelCanvas> canvasCell;
     private final Table pixels = new Table();
     private final Table tools = new Table();
     private final ScrollPane toolbox = new ScrollPane(tools, Styles.smallPane);
@@ -62,6 +69,8 @@ public final class AdvancedWorkspace {
 
     private AdvancedWorkspace(String prefix, Element layout, Table center) {
         this.prefix = prefix;
+        canvas = new PixelCanvas(session, this::openMenu, GridSettings.load(prefix));
+        ruler = new MapRuler(prefix);
         nativeLayout = layout;
         menu = dialog.find(element -> element instanceof ImageButton button && button.getStyle().imageUp == Icon.menu);
         root = dialog.getCell(nativeLayout);
@@ -75,7 +84,18 @@ public final class AdvancedWorkspace {
         buildTools();
         toolbox.setScrollingDisabledX(true);
         toolsCell = pixels.add(toolbox).width(208f).minHeight(0).growY();
-        pixels.add(canvas).grow();
+        pixels.addCaptureListener(event -> {
+            if (event instanceof InputEvent input && input.type == InputEvent.InputEventType.keyDown
+                && (input.keyCode == KeyCode.escape || input.keyCode == KeyCode.back)
+                && toolsCell.get() instanceof GridPanel && !session.drawing()) {
+                closeGridSettings(false);
+                input.cancel();
+            }
+            return false;
+        });
+        Table viewport = pixels.table().grow().get();
+        viewport.touchable = Touchable.enabled;
+        canvasCell = viewport.add(canvas).grow();
         paletteCell = pixels.add(palette).width(266f).minHeight(0).growY();
         fitPanels();
         pixels.update(this::fitPanels);
@@ -103,6 +123,7 @@ public final class AdvancedWorkspace {
     }
 
     private void openMenu() {
+        closeGridSettings(false);
         canvas.input.cancel();
         dialog.requestKeyboard();
         dialog.requestScroll();
@@ -111,6 +132,7 @@ public final class AdvancedWorkspace {
     }
 
     private void showOriginal() {
+        closeGridSettings(false);
         canvas.input.cancel();
         if (session.layer() != PaintLayer.team) Vars.editor.drawBlock = session.material();
         originalMaterial = Vars.editor.drawBlock;
@@ -133,6 +155,7 @@ public final class AdvancedWorkspace {
     }
 
     public void close() {
+        closeGridSettings(false);
         canvas.input.cancel();
         back.remove();
         if (root.get() == pixels) {
@@ -162,7 +185,6 @@ public final class AdvancedWorkspace {
         bar.button("", Styles.cleart, canvas::fit).width(76f).height(46f).tooltip(text("fit"))
             .update(button -> button.setText(canvas.zoomPercent() + "%"));
         action(bar, "in", Icon.add, () -> canvas.zoomAt(1.25f, canvas.getWidth() / 2f, canvas.getHeight() / 2f));
-        action(bar, "grid", Icon.grid, () -> canvas.grid = !canvas.grid).checked(button -> canvas.grid);
         action(bar, "tools", Icon.pencil, this::toggleTools).checked(button -> toolsCell.hasElement());
         action(bar, "materials", Icon.layers, this::togglePalette).checked(button -> paletteCell.hasElement());
     }
@@ -189,6 +211,7 @@ public final class AdvancedWorkspace {
     private void toggleTools() {
         restorePalette = false;
         if (toolsCell.hasElement()) {
+            closeGridSettings(false);
             toolsCell.setElement(null).width(0);
         } else {
             if (paletteCell.hasElement() && Core.graphics.getWidth() < Scl.scl(800f)) togglePalette();
@@ -209,33 +232,38 @@ public final class AdvancedWorkspace {
     }
 
     private void buildTools() {
-        tools.defaults().height(42f).growX().pad(1f);
+        tools.defaults().growX().pad(1f);
         tool(PixelTool.pencil, Icon.pencilSmall);
         tool(PixelTool.eraser, Icon.eraserSmall);
-        tool(PixelTool.line, Icon.lineSmall);
+        tool(PixelTool.pan, Icon.moveSmall);
         tool(PixelTool.pick, Icon.pickSmall);
-        tool(PixelTool.rectangle, shape(false));
-        tool(PixelTool.ellipse, shape(true));
         tool(PixelTool.fill, Icon.fillSmall);
         tool(PixelTool.replace, Icon.refreshSmall);
         tool(PixelTool.select, Icon.resizeSmall);
         tool(PixelTool.wand, Icon.effectSmall);
-        tools.button(text("pan"), Icon.moveSmall, Styles.clearTogglet, 20f, () -> session.choose(PixelTool.pan))
-            .checked(button -> session.tool() == PixelTool.pan).colspan(2).row();
+        tools.collapser(modes -> {
+            brushMode(modes, PixelTool.pencil, Icon.pencilSmall, "B / E");
+            brushMode(modes, PixelTool.line, Icon.lineSmall, "L");
+            brushMode(modes, PixelTool.rectangle, shape(false), "U");
+            brushMode(modes, PixelTool.ellipse, shape(true), "O");
+        }, () -> session.tool().isBrush() || session.tool() == PixelTool.eraser)
+            .name(prefix + "brushModes").colspan(2).row();
+        tools.defaults().height(42f);
         tools.table(bar -> {
             action(bar, "smaller", Icon.left, () -> session.adjustRadius(-1)).disabled(button -> !session.canAdjustRadius(-1));
             bar.label(() -> text("brush") + " " + session.brushDiameter()).growX().color(Pal.accent).padLeft(5);
             action(bar, "larger", Icon.right, () -> session.adjustRadius(1)).disabled(button -> !session.canAdjustRadius(1));
         }).colspan(2).row();
+        tools.defaults().height(Vars.mobile ? 42f : 33f);
         tools.button(text("square"), Styles.clearTogglet, () -> session.square = !session.square)
             .checked(button -> session.square);
         tools.button(text("solid"), Styles.clearTogglet, () -> session.filled = !session.filled)
             .checked(button -> session.filled).row();
         tools.button(text("mirrorX"), Styles.clearTogglet, () -> session.mirrorX = !session.mirrorX)
-            .checked(button -> session.mirrorX);
+            .name(prefix + "mirrorX").checked(button -> session.mirrorX);
         tools.button(text("mirrorY"), Styles.clearTogglet, () -> session.mirrorY = !session.mirrorY)
-            .checked(button -> session.mirrorY).row();
-        tools.add(text("selection"), Pal.accent).colspan(2).height(32f).padTop(5f).row();
+            .name(prefix + "mirrorY").checked(button -> session.mirrorY).row();
+        tools.add(text("selection"), Pal.accent).colspan(2).height(25f).padTop(3f).row();
         selectionAction("paint", session::paintSelection, false);
         selectionAction("erase", session::paintSelection, true);
         tools.row();
@@ -246,12 +274,100 @@ public final class AdvancedWorkspace {
             .name(prefix + "paste").disabled(button -> !session.hasStamp()).checked(button -> session.tool() == PixelTool.paste);
         tools.button(text("cancel"), Styles.flatt, session::cancel)
             .disabled(button -> session.selectedCount() == 0 && session.tool() != PixelTool.paste).row();
+        tools.defaults().height(42f);
         tools.table(bar -> {
             action(bar, "rotate", Icon.rotate, () -> session.transform(Transform.rotate)).disabled(button -> !session.hasStamp());
             action(bar, "flipX", Icon.flipX, () -> session.transform(Transform.flipX)).disabled(button -> !session.hasStamp());
             action(bar, "flipY", Icon.flipY, () -> session.transform(Transform.flipY)).disabled(button -> !session.hasStamp());
             action(bar, "invert", Icon.filters, session::invert);
-        }).colspan(2);
+        }).colspan(2).row();
+        tools.add(text("helpers"), Pal.accent).colspan(2).height(25f).padTop(3f).row();
+        tools.defaults().height(Vars.mobile ? 42f : 38f);
+        tools.table(row -> {
+            row.button(button -> {
+                button.image(Icon.gridSmall).size(16f);
+                button.add(text("grid")).padLeft(6f).expandX().left().fontScale(0.88f);
+                button.add("Ctrl+G", Color.lightGray).fontScale(0.72f);
+            }, Styles.clearTogglet, () -> canvas.grid = !canvas.grid)
+                .name(prefix + "grid").margin(8f).grow().checked(button -> canvas.grid).tooltip(text("grid.preview"));
+            row.button(Icon.settingsSmall, Styles.cleari, 19f, this::openGridSettings)
+                .name(prefix + "grid.settings").width(38f).growY().tooltip(text("grid.title"));
+        }).colspan(2).row();
+        tools.table(row -> {
+            row.button(button -> {
+                button.image(rulerIcon()).size(16f);
+                button.add(text("ruler")).padLeft(6f).fontScale(0.88f);
+            }, Styles.clearTogglet, this::toggleRuler)
+                .name(prefix + "ruler").margin(6f).width(78f).growY().checked(button -> canvas.ruler != null)
+                .tooltip(text("ruler.hint"));
+            rulerOrigin(row, "ruler.center", false);
+            rulerOrigin(row, "ruler.corner", true);
+        }).colspan(2).row();
+    }
+
+    private void rulerOrigin(Table row, String key, boolean corner) {
+        var button = row.button(text(key), Styles.fullTogglet, () -> {
+            ruler.fromCorner = corner;
+            if (canvas.ruler == null) toggleRuler();
+        }).name(prefix + key).checked(b -> ruler.fromCorner == corner).tooltip(text(key + ".hint"))
+            .uniformX().grow().padLeft(2f).margin(2f).get();
+        var label = button.getLabel();
+        label.setFontScale(Math.min(0.88f, Scl.scl(47f) / label.getPrefWidth()));
+        label.update(() -> label.setColor(canvas.ruler != null && ruler.fromCorner == corner ? Pal.accent : Color.lightGray));
+    }
+
+    private Drawable rulerIcon() {
+        return new BaseDrawable() {
+            @Override
+            public void draw(float x, float y, float width, float height) {
+                float previous = Lines.getStroke();
+                Lines.stroke(Scl.scl(1.5f));
+                Lines.rect(x, y + height * 0.2f, width, height * 0.6f);
+                for (int i = 1; i <= 3; i++) {
+                    float tick = x + width * i / 4f;
+                    Lines.line(tick, y + height * 0.8f, tick, y + height * (i == 2 ? 0.45f : 0.6f));
+                }
+                Lines.stroke(previous);
+            }
+        };
+    }
+
+    private void toggleRuler() {
+        canvas.input.cancel();
+        canvas.leave();
+        canvas.ruler = canvas.ruler == null ? ruler : null;
+        float inset = canvas.ruler == null ? 0f : MapRuler.thickness;
+        canvasCell.padTop(inset).padLeft(inset);
+        canvas.parent.invalidateHierarchy();
+        canvas.requestKeyboard();
+    }
+
+    private void openGridSettings() {
+        canvas.input.cancel();
+        toolsCell.setElement(new GridPanel(prefix, canvas, this::closeGridSettings));
+        pixels.invalidateHierarchy();
+        canvas.requestKeyboard();
+    }
+
+    private void closeGridSettings(boolean apply) {
+        if (!(toolsCell.get() instanceof GridPanel panel)) return;
+        panel.finish(apply);
+        toolsCell.setElement(toolbox);
+        pixels.invalidateHierarchy();
+        if (Core.scene.getDialog() == dialog) canvas.requestKeyboard();
+    }
+
+    private void brushMode(Table modes, PixelTool mode, Drawable icon, String shortcut) {
+        String key = mode == PixelTool.pencil ? "freehand" : mode.name();
+        String title = text(key);
+        modes.button(button -> {
+            button.image(icon).size(18f).padBottom(4f).row();
+            var label = button.add(title).get();
+            label.setFontScale(Math.min(0.9f, Scl.scl(43f) / label.getPrefWidth()));
+            label.update(() -> label.setColor(session.activeMode() == mode ? Pal.accent : Color.white));
+        }, Styles.fullTogglet, () -> session.chooseBrushMode(mode))
+            .name(prefix + key).tooltip(title + " (" + shortcut + ")").checked(button -> session.activeMode() == mode)
+            .growX().uniformX().height(56f);
     }
 
     private Drawable shape(boolean ellipse) {
@@ -269,7 +385,8 @@ public final class AdvancedWorkspace {
 
     private void tool(PixelTool tool, Drawable icon) {
         Cell<TextButton> cell = tools.button(text(tool.name()), icon, Styles.clearTogglet, 17f, () -> session.choose(tool))
-            .name(prefix + tool.name()).width(94f).margin(6f).checked(button -> session.tool() == tool);
+            .name(prefix + tool.name()).size(94f, Vars.mobile ? 42f : 37f).margin(6f)
+            .checked(button -> tool == PixelTool.pencil ? session.tool().isBrush() : session.tool() == tool);
         var label = cell.get().getLabel();
         label.setWrap(false);
         if (label.getPrefWidth() > Scl.scl(62f)) label.setFontScale(Scl.scl(62f) / label.getPrefWidth());
@@ -298,11 +415,16 @@ public final class AdvancedWorkspace {
 
     private String toolStatus() {
         if (Time.millis() < protectedUntil) return "[accent]" + text("protected") + "[]";
+        if (toolsCell.get() instanceof GridPanel && canvas.gridTooDense()) return "[accent]" + text("grid.zoomIn") + "[]";
         String target = text(session.target() == PaintLayer.blocks ? "objects" : session.target().name());
         if (session.target() != session.layer() && session.activeTool() != PixelTool.paste) {
             target += " / " + text(session.layer().name());
         }
-        return text(session.activeTool().name()) + "  ·  " + target + "  ·  " + session.statusName();
+        String tool = text(session.activeTool().name());
+        if (session.activeTool() == PixelTool.eraser && session.activeMode() != PixelTool.pencil) {
+            tool += " / " + text(session.activeMode().name());
+        }
+        return tool + "  ·  " + target + "  ·  " + session.statusName();
     }
 
     private String selectionStatus() {
@@ -311,7 +433,7 @@ public final class AdvancedWorkspace {
         if (session.selectedCount() > 0) return Core.bundle.format(prefix + "count", session.selectedCount());
         if (session.target() != PaintLayer.floor && session.target() != PaintLayer.overlay) return "";
         var tile = Vars.editor.tiles().get(canvas.column, canvas.row);
-        if (tile == null || !tile.floor().isLiquid || tile.overlay() == Blocks.air) return "";
+        if (tile == null || tile.overlay() == Blocks.air) return "";
         return tile.floor().localizedName + " / " + tile.overlay().localizedName;
     }
 }

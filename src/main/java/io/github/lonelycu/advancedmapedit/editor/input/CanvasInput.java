@@ -18,7 +18,7 @@ public final class CanvasInput extends InputListener {
     private final PixelSession session;
     private final Runnable menu;
     private KeyCode pressed;
-    private boolean panning;
+    private KeyCode panButton;
     private float lastX, lastY;
 
     public CanvasInput(PixelCanvas canvas, PixelSession session, Runnable menu) {
@@ -29,7 +29,7 @@ public final class CanvasInput extends InputListener {
 
     public void cancel() {
         pressed = null;
-        panning = false;
+        panButton = null;
         session.cancelStroke();
     }
 
@@ -52,12 +52,12 @@ public final class CanvasInput extends InputListener {
 
     @Override
     public void exit(InputEvent event, float localX, float localY, int pointer, Element to) {
-        if (pressed == null && (pointer == -1 || Vars.mobile)) canvas.leave();
+        if (pressed == null && panButton == null && (pointer == -1 || Vars.mobile)) canvas.leave();
     }
 
     @Override
     public boolean mouseMoved(InputEvent event, float localX, float localY) {
-        if (pressed != null || !PixelEdits.ready()) return false;
+        if (pressed != null || panButton != null || !PixelEdits.ready()) return false;
         canvas.requestScroll();
         int previousColumn = canvas.column, previousRow = canvas.row;
         canvas.locate(localX, localY);
@@ -69,7 +69,8 @@ public final class CanvasInput extends InputListener {
 
     @Override
     public boolean touchDown(InputEvent event, float localX, float localY, int pointer, KeyCode button) {
-        if (pointer != 0 || pressed != null || !PixelEdits.ready()) return false;
+        if (pointer != 0 || panButton != null || !PixelEdits.ready()) return false;
+        if (pressed != null && button != KeyCode.mouseMiddle) return false;
         if (button != KeyCode.mouseLeft && button != KeyCode.mouseRight && button != KeyCode.mouseMiddle) return false;
         canvas.requestKeyboard();
         canvas.requestScroll();
@@ -77,11 +78,12 @@ public final class CanvasInput extends InputListener {
             session.cancel();
             return false;
         }
-        pressed = button;
         lastX = localX;
         lastY = localY;
-        panning = button == KeyCode.mouseMiddle || Core.input.keyDown(KeyCode.space) || session.tool() == PixelTool.pan;
-        if (!panning) {
+        if (button == KeyCode.mouseMiddle || Core.input.keyDown(KeyCode.space) || session.tool() == PixelTool.pan) {
+            panButton = button;
+        } else {
+            pressed = button;
             canvas.locate(localX, localY);
             session.begin(canvas.column, canvas.row, button == KeyCode.mouseRight, Core.input.alt());
         }
@@ -90,36 +92,56 @@ public final class CanvasInput extends InputListener {
 
     @Override
     public void touchDragged(InputEvent event, float localX, float localY, int pointer) {
-        if (pointer != 0 || pressed == null) return;
-        if (panning) {
-            canvas.pan(localX - lastX, localY - lastY);
-            lastX = localX;
-            lastY = localY;
-        } else if (session.drawing()) {
+        if (pointer != 0) return;
+        // Arc sends one drag per focus when both buttons are down. Consume the delta only once.
+        if (panButton != null) {
+            if (localX != lastX || localY != lastY) canvas.pan(localX - lastX, localY - lastY);
+        } else if (pressed != null && session.drawing() && !canvas.onRuler(localX, localY)) {
             int previousColumn = canvas.column, previousRow = canvas.row;
             canvas.locate(localX, localY);
-            if (session.activeTool() == PixelTool.eraser && canvas.column == previousColumn && canvas.row == previousRow) return;
-            session.trace(canvas.column, canvas.row, Core.input.shift());
+            if (session.activeTool() != PixelTool.eraser || canvas.column != previousColumn || canvas.row != previousRow) {
+                session.trace(canvas.column, canvas.row, Core.input.shift());
+            }
         }
+        lastX = localX;
+        lastY = localY;
     }
 
     @Override
     public void touchUp(InputEvent event, float localX, float localY, int pointer, KeyCode button) {
-        if (pointer != 0 || pressed != button) return;
-        boolean commit = !event.isTouchFocusCancel() && session.drawing() && canvas.hasKeyboard() && PixelEdits.ready();
-        if (commit) {
+        if (pointer != 0) return;
+        if (event.isTouchFocusCancel()) {
+            cancel();
+            return;
+        }
+        if (button == panButton) {
             touchDragged(event, localX, localY, pointer);
+            panButton = null;
+            return;
+        }
+        if (pressed != button) return;
+        boolean commit = session.drawing() && canvas.hasKeyboard() && PixelEdits.ready();
+        if (commit) {
+            if (panButton == null && (localX != lastX || localY != lastY)) touchDragged(event, localX, localY, pointer);
             session.finish(Core.input.shift(), Core.input.ctrl());
         }
-        cancel();
+        pressed = null;
+        session.cancelStroke();
         if (canvas.hit(localX, localY, true) == null) canvas.leave();
-        else if (commit && !Vars.mobile && session.tool() == PixelTool.eraser) session.trace(canvas.column, canvas.row, false);
+        else if (commit && panButton == null && !Vars.mobile && session.tool() == PixelTool.eraser) {
+            session.trace(canvas.column, canvas.row, false);
+        }
     }
 
     @Override
     public boolean scrolled(InputEvent event, float localX, float localY, float amountX, float amountY) {
-        if (pressed != null) return false;
+        if (canvas.hit(localX, localY, true) == null || !PixelEdits.ready()) return false;
         canvas.zoomAt((float)Math.pow(1.22, -amountY), localX, localY);
+        if (pressed != null || panButton != null) {
+            lastX = localX;
+            lastY = localY;
+            return true;
+        }
         return mouseMoved(event, localX, localY);
     }
 
@@ -127,11 +149,11 @@ public final class CanvasInput extends InputListener {
     public boolean keyDown(InputEvent event, KeyCode key) {
         if (!PixelEdits.ready()) return false;
         if (key == KeyCode.escape || key == KeyCode.back) {
-            if (pressed != null) cancel();
+            if (pressed != null || panButton != null) cancel();
             else if (!session.cancel()) menu.run();
             return true;
         }
-        if (pressed != null) return updateConstraint(key);
+        if (pressed != null || panButton != null) return updateConstraint(key);
         if (Core.input.ctrl()) {
             switch (key) {
                 case z -> history(Core.input.shift());
@@ -151,12 +173,12 @@ public final class CanvasInput extends InputListener {
                 case b -> session.choose(PixelTool.pencil);
                 case e -> session.choose(PixelTool.eraser);
                 case i -> session.choose(PixelTool.pick);
-                case l -> session.choose(PixelTool.line);
+                case l -> session.chooseBrushMode(PixelTool.line);
                 case g -> session.choose(PixelTool.fill);
                 case m -> session.choose(PixelTool.select);
                 case w -> session.choose(PixelTool.wand);
-                case u -> session.choose(PixelTool.rectangle);
-                case o -> session.choose(PixelTool.ellipse);
+                case u -> session.chooseBrushMode(PixelTool.rectangle);
+                case o -> session.chooseBrushMode(PixelTool.ellipse);
                 case f -> session.paintSelection(false);
                 case del, forwardDel, backspace -> session.paintSelection(true);
                 case leftBracket -> session.adjustRadius(-1);
@@ -183,8 +205,8 @@ public final class CanvasInput extends InputListener {
 
     private boolean updateConstraint(KeyCode key) {
         if ((key != KeyCode.shiftLeft && key != KeyCode.shiftRight) || !session.drawing() || !PixelEdits.ready()) return false;
-        PixelTool tool = session.activeTool();
-        if (tool != PixelTool.line && tool != PixelTool.rectangle && tool != PixelTool.ellipse) return false;
+        PixelTool mode = session.activeMode();
+        if (mode != PixelTool.line && mode != PixelTool.rectangle && mode != PixelTool.ellipse) return false;
         session.trace(canvas.column, canvas.row, Core.input.shift());
         return true;
     }

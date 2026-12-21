@@ -12,11 +12,15 @@ import mindustry.gen.TileOp;
 import mindustry.world.Block;
 import mindustry.world.Tile;
 import mindustry.world.blocks.environment.CharacterOverlay;
+import mindustry.world.blocks.environment.Floor;
+import mindustry.world.blocks.environment.OreBlock;
 
 import java.util.BitSet;
+import java.util.Objects;
 
 public final class PixelEdits {
     private static final int rotationOp = 2;
+    private static final int overlayOp = 4;
     private final MapEditor editor = Vars.editor;
     private boolean protectedBuilding;
 
@@ -134,13 +138,29 @@ public final class PixelEdits {
     }
 
     private void draw(Tile tile, PaintLayer layer, Block block) {
-        if (layer.read(tile) == block && !block.saveConfig) return;
-        if (layer == PaintLayer.overlay && block == Blocks.air) {
-            tile.clearOverlay();
-            return;
+        if (layer.read(tile) == block) {
+            if (!block.saveConfig) return;
+            if (block == Blocks.coloredFloor && Objects.equals(block.lastConfig, block.getConfig(tile))) return;
         }
+        if (layer == PaintLayer.overlay) {
+            if (block == Blocks.air) {
+                tile.clearOverlay();
+                return;
+            }
+            if (block instanceof OreBlock && tile.floor().isLiquid) {
+                // EditorTile rejects submerged ore during drawing. Use DrawOperation's overlay replay path.
+                editor.addTileOp(TileOp.get(tile.x, tile.y, overlayOp, tile.overlayID()));
+                editor.load(() -> tile.setOverlay(block));
+                Vars.world.floorChanges++;
+                return;
+            }
+        }
+        Floor previous = tile.overlay();
         editor.drawBlock = block;
-        boolean forceOverlay = layer == PaintLayer.overlay && PaintLayer.isUnderlay(block);
-        editor.drawBlocks(tile.x, tile.y, false, forceOverlay, target -> true);
+        editor.drawBlocks(tile.x, tile.y, false, layer == PaintLayer.overlay, target -> true);
+        // MapEditor clears ordinary overlay floors when changing the base to dry land.
+        if (layer == PaintLayer.floor && tile.overlay() != previous && PaintLayer.canCover(tile.floor(), tile.block(), previous)) {
+            tile.setOverlay(previous);
+        }
     }
 }

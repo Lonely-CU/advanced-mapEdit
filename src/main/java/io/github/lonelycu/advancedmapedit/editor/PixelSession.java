@@ -30,6 +30,7 @@ public final class PixelSession {
     private int startX, startY, lastX, lastY;
     private PixelTool stroke;
     private PixelTool tool = PixelTool.pencil;
+    private PixelTool eraserMode = PixelTool.pencil;
     private PaintLayer target = PaintLayer.floor;
     private PaintLayer layer = PaintLayer.floor;
     private TileStamp stamp;
@@ -72,6 +73,13 @@ public final class PixelSession {
         return stroke == null ? tool : stroke;
     }
 
+    public PixelTool activeMode() {
+        if (activeTool() != PixelTool.eraser) return activeTool();
+        if (tool == PixelTool.eraser) return eraserMode;
+        // A right-click from a drawing tool follows its shape. Other tools erase freehand.
+        return tool.isBrush() ? tool : PixelTool.pencil;
+    }
+
     public boolean drawing() {
         return stroke != null;
     }
@@ -89,12 +97,11 @@ public final class PixelSession {
     }
 
     public int brushDiameter() {
-        if (holdingBuilding()) return (2 * buildingRadius() + 1) * material().size;
-        return 2 * radius + 1;
+        return (2 * brushRadius() + 1) * (holdingBuilding() ? material().size : 1);
     }
 
     public boolean canAdjustRadius(int delta) {
-        return !(holdingBuilding() && solidShape()) && radius + delta >= 0 && radius + delta <= 16;
+        return !solidShape() && radius + delta >= 0 && radius + delta <= 16;
     }
 
     public void adjustRadius(int delta) {
@@ -150,6 +157,17 @@ public final class PixelSession {
         }
         cancelStroke();
         tool = next;
+        if (next == PixelTool.eraser) eraserMode = PixelTool.pencil;
+    }
+
+    public void chooseBrushMode(PixelTool mode) {
+        if (!mode.isBrush()) return;
+        if (tool == PixelTool.eraser) {
+            cancelStroke();
+            eraserMode = mode;
+        } else {
+            choose(mode);
+        }
     }
 
     public void cancelStroke() {
@@ -197,12 +215,13 @@ public final class PixelSession {
         column = Mathf.clamp(column, 0, preview.width - 1);
         row = Mathf.clamp(row, 0, preview.height - 1);
         PixelTool active = activeTool();
-        if (constrain && (active == PixelTool.rectangle || active == PixelTool.ellipse)) {
+        PixelTool mode = activeMode();
+        if (constrain && (mode == PixelTool.rectangle || mode == PixelTool.ellipse)) {
             int side = Math.min(Math.abs(column - startX), Math.abs(row - startY));
             column = startX + Integer.signum(column - startX) * side;
             row = startY + Integer.signum(row - startY) * side;
         }
-        if (constrain && active == PixelTool.line) {
+        if (constrain && mode == PixelTool.line) {
             if (Math.abs(column - startX) > Math.abs(row - startY)) row = startY;
             else column = startX;
         }
@@ -210,11 +229,12 @@ public final class PixelSession {
             traceBuildings(column, row);
             return;
         }
-        traceTool(column, row);
+        traceTool(mode, column, row);
         showFootprint = false;
         if (active == PixelTool.eraser) {
             eraserCursor.bits.clear();
-            eraseBrush(eraserCursor, column, row);
+            if (mode == PixelTool.pencil) brush(eraserCursor, column, row);
+            else eraserCursor.bits.or(preview.bits);
             if (!selection.isEmpty()) eraserCursor.bits.and(selection);
         }
         switch (active) {
@@ -254,11 +274,7 @@ public final class PixelSession {
     }
 
     private boolean buildingStroke() {
-        if (!holdingBuilding()) return false;
-        return switch (activeTool()) {
-            case pencil, line, rectangle, ellipse -> true;
-            default -> false;
-        };
+        return holdingBuilding() && activeTool().isBrush();
     }
 
     private void traceBuildings(int column, int row) {
@@ -283,15 +299,15 @@ public final class PixelSession {
     }
 
     private boolean solidShape() {
-        return filled && (tool == PixelTool.rectangle || tool == PixelTool.ellipse);
+        return filled && (activeMode() == PixelTool.rectangle || activeMode() == PixelTool.ellipse);
     }
 
-    private int buildingRadius() {
+    private int brushRadius() {
         return solidShape() ? 0 : radius;
     }
 
     private void placeBrush(int column, int row) {
-        preview.buildingBrush(column, row, buildingRadius(), square, mirrorX, mirrorY, material().size, this::reserveBuilding);
+        preview.buildingBrush(column, row, brushRadius(), square, mirrorX, mirrorY, material().size, this::reserveBuilding);
     }
 
     private void reserveBuilding(int x, int y) {
@@ -308,11 +324,6 @@ public final class PixelSession {
 
     private boolean holdingBuilding() {
         return tool != PixelTool.eraser && layer == PaintLayer.building && material().isMultiblock();
-    }
-
-    private void eraseBrush(TileMask mask, int column, int row) {
-        if (holdingBuilding()) mask.brush(column, row, buildingRadius(), square, mirrorX, mirrorY, material());
-        else mask.brush(column, row, radius, square, mirrorX, mirrorY, null);
     }
 
     private void planBuildingLine(int fromX, int fromY, int endX, int endY) {
@@ -343,9 +354,8 @@ public final class PixelSession {
         return selection.isEmpty() ? null : selection;
     }
 
-    private void traceTool(int column, int row) {
-        PixelTool active = activeTool();
-        if (active == PixelTool.pencil || active == PixelTool.eraser) {
+    private void traceTool(PixelTool mode, int column, int row) {
+        if (mode == PixelTool.pencil) {
             Bresenham2.line(lastX, lastY, column, row, this::brush);
             lastX = column;
             lastY = row;
@@ -354,10 +364,17 @@ public final class PixelSession {
         lastX = column;
         lastY = row;
         preview.bits.clear();
-        switch (active) {
+        switch (mode) {
             case line -> Bresenham2.line(startX, startY, column, row, this::brush);
-            case rectangle -> preview.rectangle(startX, startY, column, row, filled, this::shapePoint);
-            case ellipse -> preview.ellipse(startX, startY, column, row, filled, this::shapePoint);
+            case rectangle, ellipse -> {
+                if (holdingBuilding()) {
+                    preview.buildingShape(startX, startY, column, row, material(), mode == PixelTool.ellipse, filled, this::brush);
+                } else if (mode == PixelTool.rectangle) {
+                    preview.rectangle(startX, startY, column, row, filled, this::brush);
+                } else {
+                    preview.ellipse(startX, startY, column, row, filled, this::brush);
+                }
+            }
             case select -> preview.rectangle(startX, startY, column, row, true,
                 (tileX, tileY) -> preview.bits.set(tileY * preview.width + tileX));
             case pan -> { }
@@ -366,12 +383,11 @@ public final class PixelSession {
     }
 
     private void brush(int column, int row) {
-        if (activeTool() == PixelTool.eraser) eraseBrush(preview, column, row);
-        else preview.brush(column, row, radius, square, mirrorX, mirrorY, null);
+        brush(preview, column, row);
     }
 
-    private void shapePoint(int column, int row) {
-        preview.brush(column, row, filled ? 0 : radius, square, mirrorX, mirrorY, null);
+    private void brush(TileMask mask, int column, int row) {
+        mask.brush(column, row, brushRadius(), square, mirrorX, mirrorY, holdingBuilding() ? material() : null);
     }
 
     public void finish(boolean add, boolean subtract) {
@@ -412,7 +428,7 @@ public final class PixelSession {
                     if (matching && layer == PaintLayer.building && material().isMultiblock() && selection.isEmpty()
                         && Vars.editor.tiles().geti(seed).block() == Blocks.air) matching = false;
                     if (matching) {
-                        // Empty overlay slots on dry land must not connect separate pools during a fill.
+                        // Keep fills and replacements within tiles that can receive this overlay.
                         preview.matching(Vars.editor.tiles(), target, seed, stroke == PixelTool.replace, paintLimit(),
                             tile -> layer != PaintLayer.overlay || layer.canPlace(tile, material()));
                     }

@@ -4,6 +4,7 @@ import mindustry.content.Blocks;
 import mindustry.world.Block;
 import mindustry.world.Tile;
 import mindustry.world.blocks.environment.Floor;
+import mindustry.world.blocks.environment.OreBlock;
 import mindustry.world.meta.BuildVisibility;
 
 import java.util.Objects;
@@ -40,7 +41,7 @@ public enum PaintLayer {
         return tile.overlay() != Blocks.air && overlay.editable(tile);
     }
 
-    public static boolean isUnderlay(Block block) {
+    public static boolean isOverlayFloor(Block block) {
         return block != Blocks.air && block.isFloor() && !block.isOverlay()
             && !block.asFloor().isLiquid && block.asFloor().supportsBeingOverlaid;
     }
@@ -49,7 +50,7 @@ public enum PaintLayer {
         if (block == Blocks.air || !block.isVanilla() || !block.inEditor
             || block.buildVisibility == BuildVisibility.debugOnly) return false;
         if (this == blocks) return !block.isFloor();
-        if (this == overlay) return block.isOverlay() || isUnderlay(block);
+        if (this == overlay) return block.isOverlay() || isOverlayFloor(block);
         return this == all || of(block) == this;
     }
 
@@ -68,8 +69,9 @@ public enum PaintLayer {
     }
 
     public static boolean canCover(Floor base, Block wall, Block cover) {
-        if (isUnderlay(cover)) return base.isLiquid && base.supportsOverlay;
-        return (!cover.asFloor().wallOre || wall.solid) && (base.hasSurface() || !cover.asFloor().needsSurface);
+        if (cover.asFloor().wallOre && !wall.solid) return false;
+        if (base.hasSurface() || !cover.asFloor().needsSurface) return true;
+        return base.isLiquid && base.supportsOverlay && (isOverlayFloor(cover) || cover instanceof OreBlock);
     }
 
     public boolean matches(Tile seed, Tile tile) {
